@@ -9,7 +9,7 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters, C
 # Load environment variables
 load_dotenv()
 TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')
-ADMIN_ID = int(os.getenv('ADMIN_ID'))
+ADMIN_USERNAME = os.getenv('ADMIN_USERNAME')
 
 # Set up logging
 logging.basicConfig(
@@ -73,7 +73,8 @@ async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """List users who haven't posted in X days"""
     
     # Check if user is admin
-    if update.message.from_user.id != ADMIN_ID:
+    user_username = update.message.from_user.username
+    if not user_username or user_username != ADMIN_USERNAME:
         await update.message.reply_text("❌ Only admins can use this command.")
         return
     
