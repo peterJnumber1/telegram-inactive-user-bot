@@ -10,7 +10,6 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters, C
 load_dotenv()
 TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')
 ADMIN_ID = int(os.getenv('ADMIN_ID'))
-GROUP_ID = int(os.getenv('GROUP_ID'))
 
 # Set up logging
 logging.basicConfig(
