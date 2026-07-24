@@ -6,8 +6,9 @@ A bot that tracks user activity in your Telegram group and lists users who haven
 
 - 📊 Tracks when users post in the group
 - ⏰ Lists inactive users (default: 60+ days)
-- 🔒 Admin-only commands
+- 🔒 Group admins only - automatically detects group admins
 - 💾 Stores data in a simple JSON file
+- ✨ No configuration needed - just add to group!
 
 ## Setup Instructions
 
@@ -18,87 +19,70 @@ A bot that tracks user activity in your Telegram group and lists users who haven
 3. Follow the prompts to create your bot
 4. Copy the **API Token** (you'll need this)
 
-### 2. Get Your User ID
+### 2. Deploy to Replit (Easy for beginners)
 
-1. Search for **@userinfobot** on Telegram
-2. Send `/start`
-3. It will show your **User ID** (you'll need this as ADMIN_ID)
+1. Go to https://replit.com
+2. Sign up or log in with GitHub
+3. Click **Create** → **Import from GitHub**
+4. Paste: `https://github.com/peterJnumber1/telegram-inactive-user-bot`
+5. Click **Import**
 
-### 3. Clone and Setup the Repository
+### 3. Configure the Bot
 
-```bash
-git clone https://github.com/peterJnumber1/telegram-inactive-user-bot.git
-cd telegram-inactive-user-bot
-```
+1. In Replit, find the `.env.example` file
+2. Edit it and paste your bot token:
+   ```
+   TELEGRAM_BOT_TOKEN=your_token_from_botfather
+   ```
+3. Rename the file from `.env.example` to `.env`
+4. Click **Run** at the top
 
-### 4. Create `.env` File
+### 4. Add Bot to Your Group
 
-Copy `.env.example` to `.env` and fill in your values:
-
-```bash
-cp .env.example .env
-```
-
-Edit `.env` with:
-```
-TELEGRAM_BOT_TOKEN=your_token_from_botfather
-ADMIN_ID=your_user_id_from_userinfobot
-GROUP_ID=-your_group_id (see note below)
-```
-
-**Note:** To get `GROUP_ID`:
-1. Add the bot to your group
-2. Send any message in the group
-3. Run the bot once and check the logs, or send `/chatid` in the group
-
-### 5. Install Dependencies
-
-```bash
-pip install -r requirements.txt
-```
-
-### 6. Run the Bot
-
-```bash
-python bot.py
-```
+1. Open Telegram
+2. Go to your group
+3. Tap the group name → **Add Members**
+4. Search for your bot and add it
+5. Make the bot an **admin** in the group (important!)
+6. Done! ✅
 
 ## Usage
 
-### Commands
+In your Telegram group, any **group admin** can run:
 
 - `/start` - Show welcome message
 - `/help` - Show help
 - `/inactive` - List users inactive for 60+ days
-- `/inactive <days>` - List users inactive for X+ days (example: `/inactive 30`)
+- `/inactive <days>` - List users inactive for X+ days
 
-### Example
+### Examples
 
 ```
 /inactive 60     → Shows users who haven't posted in 60+ days
+/inactive 30     → Shows users who haven't posted in 30+ days
 /inactive 7      → Shows users who haven't posted in 7+ days
 ```
 
 ## How It Works
 
-1. Bot tracks every message posted in the group
+1. Bot automatically tracks every message posted in the group
 2. Stores username and last post timestamp
-3. When you run `/inactive`, it compares timestamps with current time
-4. Shows a list of inactive users
+3. When a group admin runs `/inactive`, it shows who hasn't posted recently
+4. Only group admins can use the command (no special setup needed!)
 
 ## Deployment Options
 
-### Option 1: Run on Your Computer (Simple)
-Just keep the terminal running with `python bot.py`
+### Option 1: Replit (Recommended for beginners)
+- Free tier available
+- Bot runs 24/7 automatically
+- Easy to manage
 
-### Option 2: Deploy to Free Hosting
-- **Replit** (free tier) - Easy for beginners
-- **Heroku** (limited free tier) - More robust
-- **Railway** - Modern alternative to Heroku
-- **Cloud Run (Google)** - Serverless option
+### Option 2: Your Computer
+Just run: `python bot.py`
+(Keep the terminal running)
 
-### Option 3: VPS
-- DigitalOcean, Linode, AWS - Full control but costs money
+### Option 3: Other Hosting
+- Railway, Heroku, Cloud Run, DigitalOcean, etc.
 
 ## Data Storage
 
@@ -118,11 +102,12 @@ User activity is stored in `user_activity.json`. Example:
 **Bot not responding:**
 - Check that TOKEN is correct in `.env`
 - Make sure bot is added to the group as admin
-- Check logs for errors
+- Restart the bot (click Stop, then Run in Replit)
 
 **Command not working:**
-- Only admins can use `/inactive` (check ADMIN_ID)
+- Only group admins can use `/inactive`
 - Make sure bot has message permissions in group
+- Bot must be an admin in the group to check other admins
 
 **No users showing as inactive:**
 - Bot needs to track messages first

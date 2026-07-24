@@ -9,7 +9,6 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters, C
 # Load environment variables
 load_dotenv()
 TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')
-ADMIN_USERNAME = os.getenv('ADMIN_USERNAME')
 
 # Set up logging
 logging.basicConfig(
@@ -66,16 +65,35 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Commands:\n"
         "/inactive - List users who haven't posted in 60 days\n"
         "/inactive <days> - List users inactive for X days\n\n"
-        "Only admins can use /inactive command"
+        "Only group admins can use /inactive command"
     )
+
+async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+    """Check if user is a group admin"""
+    if not update.message or not update.message.chat:
+        return False
+    
+    # Check if it's a group
+    if update.message.chat.type not in ['group', 'supergroup']:
+        return False
+    
+    # Get bot instance to check admin status
+    user_id = update.message.from_user.id
+    chat_id = update.message.chat.id
+    
+    try:
+        chat_admins = await context.bot.get_chat_administrators(chat_id)
+        admin_ids = [admin.user.id for admin in chat_admins]
+        return user_id in admin_ids
+    except:
+        return False
 
 async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """List users who haven't posted in X days"""
     
-    # Check if user is admin
-    user_username = update.message.from_user.username
-    if not user_username or user_username != ADMIN_USERNAME:
-        await update.message.reply_text("❌ Only admins can use this command.")
+    # Check if user is a group admin
+    if not await is_group_admin(update, context):
+        await update.message.reply_text("❌ Only group admins can use this command.")
         return
     
     # Get days from command or default to 60
