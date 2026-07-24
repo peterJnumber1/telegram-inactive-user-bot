@@ -1,0 +1,155 @@
+import os
+import json
+import logging
+from datetime import datetime, timedelta
+from dotenv import load_dotenv
+from telegram import Update
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+
+# Load environment variables
+load_dotenv()
+TOKEN = os.getenv('TELEGRAM_BOT_TOKEN')
+ADMIN_ID = int(os.getenv('ADMIN_ID'))
+GROUP_ID = int(os.getenv('GROUP_ID'))
+
+# Set up logging
+logging.basicConfig(
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+# Database file
+DB_FILE = 'user_activity.json'
+
+def load_user_data():
+    """Load user activity data from file"""
+    if os.path.exists(DB_FILE):
+        try:
+            with open(DB_FILE, 'r') as f:
+                return json.load(f)
+        except:
+            return {}
+    return {}
+
+def save_user_data(data):
+    """Save user activity data to file"""
+    with open(DB_FILE, 'w') as f:
+        json.dump(data, f, indent=2)
+
+def track_message(update: Update):
+    """Track when a user posts a message"""
+    if update.message and update.message.from_user:
+        user_data = load_user_data()
+        user_id = str(update.message.from_user.id)
+        username = update.message.from_user.username or update.message.from_user.first_name
+        
+        user_data[user_id] = {
+            'username': username,
+            'last_post': datetime.now().isoformat()
+        }
+        
+        save_user_data(user_data)
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Start command"""
+    await update.message.reply_text(
+        "👋 Hi! I'm an inactive user tracker bot.\n\n"
+        "Commands:\n"
+        "/inactive - List users who haven't posted in 60 days\n"
+        "/help - Show this message"
+    )
+
+async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Help command"""
+    await update.message.reply_text(
+        "📋 Inactive User Bot\n\n"
+        "Commands:\n"
+        "/inactive - List users who haven't posted in 60 days\n"
+        "/inactive <days> - List users inactive for X days\n\n"
+        "Only admins can use /inactive command"
+    )
+
+async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """List users who haven't posted in X days"""
+    
+    # Check if user is admin
+    if update.message.from_user.id != ADMIN_ID:
+        await update.message.reply_text("❌ Only admins can use this command.")
+        return
+    
+    # Get days from command or default to 60
+    days = 60
+    if context.args:
+        try:
+            days = int(context.args[0])
+        except ValueError:
+            await update.message.reply_text("❌ Please provide a valid number of days.\nUsage: /inactive 60")
+            return
+    
+    user_data = load_user_data()
+    
+    if not user_data:
+        await update.message.reply_text("📊 No user data recorded yet.")
+        return
+    
+    cutoff_date = datetime.now() - timedelta(days=days)
+    inactive_list = []
+    
+    for user_id, data in user_data.items():
+        try:
+            last_post = datetime.fromisoformat(data['last_post'])
+            if last_post < cutoff_date:
+                days_inactive = (datetime.now() - last_post).days
+                inactive_list.append({
+                    'username': data['username'],
+                    'days': days_inactive
+                })
+        except:
+            pass
+    
+    if not inactive_list:
+        await update.message.reply_text(f"✅ No inactive users (all posted within {days} days)")
+        return
+    
+    # Sort by most inactive first
+    inactive_list.sort(key=lambda x: x['days'], reverse=True)
+    
+    # Format message
+    message = f"⏰ Users inactive for {days}+ days:\n\n"
+    for i, user in enumerate(inactive_list, 1):
+        message += f"{i}. @{user['username']} - {user['days']} days\n"
+    
+    message += f"\n📊 Total: {len(inactive_list)} inactive users"
+    
+    await update.message.reply_text(message)
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle all messages to track user activity"""
+    track_message(update)
+
+async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Log errors"""
+    logger.warning(f'Update "{update}" caused error "{context.error}"')
+
+def main():
+    """Start the bot"""
+    if not TOKEN:
+        raise ValueError("TELEGRAM_BOT_TOKEN not found in .env file")
+    
+    application = Application.builder().token(TOKEN).build()
+    
+    # Add handlers
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("help", help_command))
+    application.add_handler(CommandHandler("inactive", inactive_users))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    
+    # Error handler
+    application.add_error_handler(error_handler)
+    
+    logger.info("Bot started polling...")
+    application.run_polling(allowed_updates=Update.ALL_TYPES)
+
+if __name__ == '__main__':
+    main()
