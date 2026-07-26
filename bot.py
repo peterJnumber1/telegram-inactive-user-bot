@@ -61,7 +61,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "👋 Hi! I'm an inactive user tracker bot.\n\n"
         "Commands:\n"
-        "/inactive - List users who haven't posted in 60 days\n"
+        "/inactive <group_name> [days] - List inactive users in a group\n"
+        "/sync_members <group_name> - Sync members (private DM only)\n"
         "/help - Show this message"
     )
 
@@ -69,11 +70,16 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Help command"""
     await update.message.reply_text(
         "📋 Inactive User Bot\n\n"
-        "Commands:\n"
-        "/inactive - List users who haven't posted in 60 days\n"
-        "/inactive <days> - List users inactive for X days\n"
-        "/sync_members - Sync current group members (admin only)\n\n"
-        "Only group admins can use /inactive and /sync_members"
+        "Setup (one-time, in private DM):\n"
+        "/sync_members <group_name> - Add existing members\n"
+        "Then paste member names (one per line or comma-separated)\n\n"
+        "Usage (in group or DM):\n"
+        "/inactive <group_name> - Show inactive for 60 days\n"
+        "/inactive <group_name> <days> - Show inactive for X days\n\n"
+        "Examples:\n"
+        "/sync_members @my_group\n"
+        "/inactive @my_group 30\n"
+        "/inactive my_group"
     )
 
 async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -97,53 +103,60 @@ async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return False
 
 async def sync_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Start sync_members process - admin only"""
+    """Start private sync process - only works in DM"""
     
-    # Check if user is a group admin
-    if not await is_group_admin(update, context):
-        await update.message.reply_text("❌ Only group admins can use this command.")
+    # Check if this is a DM
+    if update.message.chat.type != 'private':
+        await update.message.reply_text(
+            "🔒 For privacy, send /sync_members to me in a private DM.\n\n"
+            f"Click: https://t.me/{(await context.bot.get_me()).username}"
+        )
         return
     
-    # Set state to expect member list
+    # Check if group name provided
+    if not context.args:
+        await update.message.reply_text(
+            "📋 Usage: /sync_members <group_name>\n\n"
+            "Examples:\n"
+            "/sync_members @my_group\n"
+            "/sync_members my_group\n\n"
+            "After sending the command, paste member names:\n"
+            "• One per line\n"
+            "• Or comma-separated\n"
+            "• With or without @ symbol\n\n"
+            "Example input:\n"
+            "john_doe\n"
+            "jane_smith\n"
+            "@alex_user"
+        )
+        return
+    
+    group_name = context.args[0].strip('@').lower()
     context.user_data['syncing_members'] = True
-    context.user_data['sync_chat_id'] = update.message.chat.id
+    context.user_data['sync_group_name'] = group_name
     
     await update.message.reply_text(
-        "📋 Member Sync Instructions:\n\n"
-        "1. Go to your group info\n"
-        "2. Copy all member names/usernames\n"
-        "3. Send them here (one per line or comma-separated)\n\n"
-        "Example format:\n"
-        "john_doe\n"
-        "jane_smith\n"
-        "@username\n\n"
+        f"📋 Ready to sync members for: {group_name}\n\n"
+        "Paste member names (one per line or comma-separated):\n\n"
         "Type 'cancel' to stop."
     )
 
-async def handle_sync_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle member list input for sync"""
+async def process_member_sync(members_text: str, update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Process and save member list"""
     
-    if not context.user_data.get('syncing_members'):
-        return
-    
-    text = update.message.text.strip()
-    
-    if text.lower() == 'cancel':
-        context.user_data['syncing_members'] = False
-        await update.message.reply_text("❌ Sync cancelled.")
-        return
-    
+    group_name = context.user_data.get('sync_group_name', 'default')
     user_data = load_user_data()
     
     # Parse members from input (split by newline or comma)
-    members = [m.strip() for m in text.replace(',', '\n').split('\n') if m.strip()]
+    members = [m.strip() for m in members_text.replace(',', '\n').split('\n') if m.strip()]
     
     if not members:
-        await update.message.reply_text("❌ No members found. Please paste member names.")
+        await update.message.reply_text("❌ No members found. Please provide member names.")
         return
     
     joined_date = datetime.now().isoformat()
     added_count = 0
+    skipped_count = 0
     
     for member in members:
         # Clean up member name
@@ -151,27 +164,32 @@ async def handle_sync_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not member:
             continue
         
-        # Use member name as both ID and username for synced members
-        # Use a hash to create consistent IDs for synced members
-        user_id = f"synced_{hash(member) % 10**8}"
+        # Create consistent ID for synced members (includes group name for uniqueness)
+        user_id = f"synced_{group_name}_{hash(member) % (10**8)}"
         
         if user_id not in user_data:
             user_data[user_id] = {
                 'username': member,
+                'group': group_name,
                 'joined_date': joined_date,
                 'last_post': None  # They haven't posted yet
             }
             added_count += 1
+        else:
+            skipped_count += 1
     
     save_user_data(user_data)
     context.user_data['syncing_members'] = False
     
-    await update.message.reply_text(
-        f"✅ Sync complete!\n\n"
-        f"Added {added_count} members.\n"
-        f"Going forward, new members will be automatically tracked when they join.\n\n"
-        f"Try /inactive 30 to see inactive members!"
-    )
+    message = f"✅ Sync complete for: {group_name}\n\n"
+    message += f"Added: {added_count} members\n"
+    message += f"Skipped: {skipped_count} (already tracked)\n\n"
+    message += f"Going forward:\n"
+    message += f"• New members who join will be automatically tracked\n"
+    message += f"• Member posts will be recorded\n"
+    message += f"• Use /inactive {group_name} 30 to see inactive users"
+    
+    await update.message.reply_text(message)
 
 async def handle_new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Track when new members join the group"""
@@ -195,31 +213,54 @@ async def handle_new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """List users who haven't posted in X days"""
     
-    # Check if user is a group admin
-    if not await is_group_admin(update, context):
-        await update.message.reply_text("❌ Only group admins can use this command.")
+    # Get group name from arguments
+    if not context.args:
+        await update.message.reply_text(
+            "Usage: /inactive <group_name> [days]\n\n"
+            "Examples:\n"
+            "/inactive my_group\n"
+            "/inactive my_group 30\n"
+            "/inactive @my_group 60"
+        )
         return
+    
+    group_name = context.args[0].strip('@').lower()
     
     # Get days from command or default to 60
     days = 60
-    if context.args:
+    if len(context.args) > 1:
         try:
-            days = int(context.args[0])
+            days = int(context.args[1])
         except ValueError:
-            await update.message.reply_text("❌ Please provide a valid number of days.\nUsage: /inactive 60")
+            await update.message.reply_text("❌ Please provide a valid number of days.\nUsage: /inactive <group_name> 30")
+            return
+    
+    # If in a group, check if user is admin
+    if update.message.chat.type in ['group', 'supergroup']:
+        if not await is_group_admin(update, context):
+            await update.message.reply_text("❌ Only group admins can use this command in the group.")
             return
     
     user_data = load_user_data()
     
-    if not user_data:
-        await update.message.reply_text("📊 No user data recorded yet. Run /sync_members first!")
+    # Filter members by group
+    group_members = {
+        uid: data for uid, data in user_data.items() 
+        if data.get('group') == group_name or (uid.startswith('synced_') and group_name in uid)
+    }
+    
+    if not group_members:
+        await update.message.reply_text(
+            f"📊 No members tracked for: {group_name}\n\n"
+            "Run /sync_members in a private DM first to add members."
+        )
         return
     
     cutoff_date = datetime.now() - timedelta(days=days)
     inactive_list = []
     never_posted_list = []
     
-    for user_id, data in user_data.items():
+    for user_id, data in group_members.items():
         try:
             username = data.get('username', 'Unknown')
             last_post = data.get('last_post')
@@ -252,7 +293,7 @@ async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     if not all_inactive:
         await update.message.reply_text(
-            f"✅ No inactive users found!\n\n"
+            f"✅ No inactive users in {group_name}!\n\n"
             f"All tracked members have posted within {days} days."
         )
         return
@@ -261,7 +302,7 @@ async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
     all_inactive.sort(key=lambda x: x['days'], reverse=True)
     
     # Format message
-    message = f"⏰ Users inactive for {days}+ days:\n\n"
+    message = f"⏰ Inactive users in {group_name} ({days}+ days):\n\n"
     
     for i, user in enumerate(all_inactive, 1):
         if user['status'] == 'never_posted':
@@ -270,19 +311,31 @@ async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
             message += f"{i}. @{user['username']} - {user['days']} days inactive\n"
     
     message += f"\n📊 Total: {len(all_inactive)} inactive users"
-    message += f"\n  • {len(inactive_list)} users inactive"
-    message += f"\n  • {len(never_posted_list)} users never posted"
+    message += f"\n  • {len(inactive_list)} inactive"
+    message += f"\n  • {len(never_posted_list)} never posted"
     
     await update.message.reply_text(message)
 
-async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle all messages"""
-    # Handle member sync input
-    if context.user_data.get('syncing_members'):
-        await handle_sync_input(update, context)
+async def handle_private_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle messages in private chat"""
+    
+    # Check if we're waiting for member list
+    if context.user_data.get('syncing_members') and update.message.text:
+        text = update.message.text.strip()
+        
+        if text.lower() == 'cancel':
+            context.user_data['syncing_members'] = False
+            await update.message.reply_text("❌ Sync cancelled.")
+            return
+        
+        await process_member_sync(text, update, context)
         return
     
-    # Track message activity
+    # Otherwise just track the message
+    track_message(update)
+
+async def handle_group_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle messages in group"""
     track_message(update)
 
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -302,8 +355,15 @@ def main():
     application.add_handler(CommandHandler("inactive", inactive_users))
     application.add_handler(CommandHandler("sync_members", sync_members))
     
-    # Message handlers - sync input takes priority
-    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    # Message handlers - separate for private and group
+    application.add_handler(MessageHandler(
+        filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE,
+        handle_private_message
+    ))
+    application.add_handler(MessageHandler(
+        filters.TEXT & ~filters.COMMAND & filters.ChatType.GROUPS,
+        handle_group_message
+    ))
     
     # Track new members joining
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
