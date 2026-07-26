@@ -61,7 +61,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "👋 Hi! I'm an inactive user tracker bot.\n\n"
         "Commands:\n"
-        "/inactive [days] - List inactive users (use in group or DM with /sync_members)\n"
+        "/inactive [days] - List inactive users (use in group)\n"
         "/sync_members - Sync group members (private DM only)\n"
         "/help - Show this message"
     )
@@ -72,7 +72,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📋 Inactive User Bot\n\n"
         "Setup (one-time, in private DM):\n"
         "/sync_members <group_name> - Add existing members\n"
-        "Then paste member names (one per line or comma-separated)\n\n"
+        "Then paste member usernames (one per line or comma-separated)\n\n"
         "Usage (in group):\n"
         "/inactive - Show inactive for 60 days\n"
         "/inactive 30 - Show inactive for 30 days\n"
@@ -121,7 +121,7 @@ async def sync_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
             "Examples:\n"
             "/sync_members @my_group\n"
             "/sync_members my_group\n\n"
-            "After sending the command, paste member names:\n"
+            "After sending the command, paste member usernames:\n"
             "• One per line\n"
             "• Or comma-separated\n"
             "• With or without @ symbol\n\n"
@@ -138,7 +138,7 @@ async def sync_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     await update.message.reply_text(
         f"📋 Ready to sync members for: {group_name}\n\n"
-        "Paste member names (one per line or comma-separated):\n\n"
+        "Paste member usernames (one per line or comma-separated):\n\n"
         "Type 'cancel' to stop."
     )
 
@@ -152,12 +152,13 @@ async def process_member_sync(members_text: str, update: Update, context: Contex
     members = [m.strip() for m in members_text.replace(',', '\n').split('\n') if m.strip()]
     
     if not members:
-        await update.message.reply_text("❌ No members found. Please provide member names.")
+        await update.message.reply_text("❌ No members found. Please provide member usernames.")
         return
     
     joined_date = datetime.now().isoformat()
     added_count = 0
     skipped_count = 0
+    invalid_count = 0
     
     for member in members:
         # Clean up member name
@@ -165,7 +166,8 @@ async def process_member_sync(members_text: str, update: Update, context: Contex
         if not member:
             continue
         
-        # Create consistent ID for synced members (includes group name for uniqueness)
+        # Create unique ID for synced members using username hash
+        # Use a large number to avoid collision with real user IDs
         user_id = f"synced_{group_name}_{hash(member) % (10**8)}"
         
         if user_id not in user_data:
@@ -184,8 +186,9 @@ async def process_member_sync(members_text: str, update: Update, context: Contex
     
     message = f"✅ Sync complete for: {group_name}\n\n"
     message += f"Added: {added_count} members\n"
-    message += f"Skipped: {skipped_count} (already tracked)\n\n"
-    message += f"Going forward:\n"
+    if skipped_count > 0:
+        message += f"Skipped: {skipped_count} (already tracked)\n"
+    message += f"\nGoing forward:\n"
     message += f"• New members who join will be automatically tracked\n"
     message += f"• Member posts will be recorded\n"
     message += f"• Use /inactive 30 in the group to see inactive users"
