@@ -42,10 +42,17 @@ def track_message(update: Update):
         user_id = str(update.message.from_user.id)
         username = update.message.from_user.username or update.message.from_user.first_name
         
-        user_data[user_id] = {
-            'username': username,
-            'last_post': datetime.now().isoformat()
-        }
+        # If user already exists, preserve their joined_date
+        if user_id not in user_data:
+            user_data[user_id] = {
+                'username': username,
+                'joined_date': datetime.now().isoformat(),
+                'last_post': datetime.now().isoformat()
+            }
+        else:
+            # Update last_post but keep joined_date
+            user_data[user_id]['last_post'] = datetime.now().isoformat()
+            user_data[user_id]['username'] = username  # Update username in case it changed
         
         save_user_data(user_data)
 
@@ -64,8 +71,9 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "📋 Inactive User Bot\n\n"
         "Commands:\n"
         "/inactive - List users who haven't posted in 60 days\n"
-        "/inactive <days> - List users inactive for X days\n\n"
-        "Only group admins can use /inactive command"
+        "/inactive <days> - List users inactive for X days\n"
+        "/sync_members - Sync current group members (admin only)\n\n"
+        "Only group admins can use /inactive and /sync_members"
     )
 
 async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
@@ -88,6 +96,102 @@ async def is_group_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     except:
         return False
 
+async def sync_members(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Start sync_members process - admin only"""
+    
+    # Check if user is a group admin
+    if not await is_group_admin(update, context):
+        await update.message.reply_text("❌ Only group admins can use this command.")
+        return
+    
+    # Set state to expect member list
+    context.user_data['syncing_members'] = True
+    context.user_data['sync_chat_id'] = update.message.chat.id
+    
+    await update.message.reply_text(
+        "📋 Member Sync Instructions:\n\n"
+        "1. Go to your group info\n"
+        "2. Copy all member names/usernames\n"
+        "3. Send them here (one per line or comma-separated)\n\n"
+        "Example format:\n"
+        "john_doe\n"
+        "jane_smith\n"
+        "@username\n\n"
+        "Type 'cancel' to stop."
+    )
+
+async def handle_sync_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle member list input for sync"""
+    
+    if not context.user_data.get('syncing_members'):
+        return
+    
+    text = update.message.text.strip()
+    
+    if text.lower() == 'cancel':
+        context.user_data['syncing_members'] = False
+        await update.message.reply_text("❌ Sync cancelled.")
+        return
+    
+    user_data = load_user_data()
+    
+    # Parse members from input (split by newline or comma)
+    members = [m.strip() for m in text.replace(',', '\n').split('\n') if m.strip()]
+    
+    if not members:
+        await update.message.reply_text("❌ No members found. Please paste member names.")
+        return
+    
+    joined_date = datetime.now().isoformat()
+    added_count = 0
+    
+    for member in members:
+        # Clean up member name
+        member = member.strip('@').strip()
+        if not member:
+            continue
+        
+        # Use member name as both ID and username for synced members
+        # Use a hash to create consistent IDs for synced members
+        user_id = f"synced_{hash(member) % 10**8}"
+        
+        if user_id not in user_data:
+            user_data[user_id] = {
+                'username': member,
+                'joined_date': joined_date,
+                'last_post': None  # They haven't posted yet
+            }
+            added_count += 1
+    
+    save_user_data(user_data)
+    context.user_data['syncing_members'] = False
+    
+    await update.message.reply_text(
+        f"✅ Sync complete!\n\n"
+        f"Added {added_count} members.\n"
+        f"Going forward, new members will be automatically tracked when they join.\n\n"
+        f"Try /inactive 30 to see inactive members!"
+    )
+
+async def handle_new_member(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Track when new members join the group"""
+    if update.message and update.message.new_chat_members:
+        user_data = load_user_data()
+        for user in update.message.new_chat_members:
+            user_id = str(user.id)
+            username = user.username or user.first_name
+            
+            # Only add if not already tracked
+            if user_id not in user_data:
+                user_data[user_id] = {
+                    'username': username,
+                    'joined_date': datetime.now().isoformat(),
+                    'last_post': None  # They haven't posted yet
+                }
+                logger.info(f"New member tracked: {username} ({user_id})")
+        
+        save_user_data(user_data)
+
 async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """List users who haven't posted in X days"""
     
@@ -105,62 +209,80 @@ async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("❌ Please provide a valid number of days.\nUsage: /inactive 60")
             return
     
-    chat_id = update.message.chat.id
     user_data = load_user_data()
     
-    # Get all group members
-    try:
-        chat_members = await context.bot.get_chat_member_count(chat_id)
-        # Note: get_chat_member_count only gives count, we need to get actual members differently
-        # We'll use a workaround: track members from posted messages + identify non-posters
-        
-        # Get all members who have posted
-        posted_user_ids = set(user_data.keys())
-        
-        cutoff_date = datetime.now() - timedelta(days=days)
-        inactive_list = []
-        
-        # Users who posted but are inactive
-        for user_id, data in user_data.items():
-            try:
-                last_post = datetime.fromisoformat(data['last_post'])
-                if last_post < cutoff_date:
-                    days_inactive = (datetime.now() - last_post).days
+    if not user_data:
+        await update.message.reply_text("📊 No user data recorded yet. Run /sync_members first!")
+        return
+    
+    cutoff_date = datetime.now() - timedelta(days=days)
+    inactive_list = []
+    never_posted_list = []
+    
+    for user_id, data in user_data.items():
+        try:
+            username = data.get('username', 'Unknown')
+            last_post = data.get('last_post')
+            
+            # User who never posted
+            if last_post is None:
+                joined_date = datetime.fromisoformat(data.get('joined_date', datetime.now().isoformat()))
+                days_since_join = (datetime.now() - joined_date).days
+                never_posted_list.append({
+                    'username': username,
+                    'days': days_since_join,
+                    'status': 'never_posted'
+                })
+            else:
+                # User who posted but might be inactive
+                last_post_dt = datetime.fromisoformat(last_post)
+                if last_post_dt < cutoff_date:
+                    days_inactive = (datetime.now() - last_post_dt).days
                     inactive_list.append({
-                        'username': data['username'],
+                        'username': username,
                         'days': days_inactive,
                         'status': 'inactive'
                     })
-            except:
-                pass
-        
-        if not inactive_list:
-            await update.message.reply_text(
-                f"✅ No inactive users found (all active users posted within {days} days)\n\n"
-                f"💡 Note: This bot only tracks users after they post their first message. "
-                f"Users who never posted won't appear here."
-            )
-            return
-        
-        # Sort by most inactive first
-        inactive_list.sort(key=lambda x: x['days'], reverse=True)
-        
-        # Format message
-        message = f"⏰ Users inactive for {days}+ days:\n\n"
-        for i, user in enumerate(inactive_list, 1):
-            message += f"{i}. @{user['username']} - {user['days']} days\n"
-        
-        message += f"\n📊 Total: {len(inactive_list)} inactive users"
-        message += f"\n\n💡 Note: Bot only tracks users after they post their first message."
-        
-        await update.message.reply_text(message)
-        
-    except Exception as e:
-        logger.error(f"Error in inactive_users: {e}")
-        await update.message.reply_text(f"❌ Error fetching group members: {str(e)}")
+        except Exception as e:
+            logger.error(f"Error processing user {user_id}: {e}")
+            pass
+    
+    # Combine lists
+    all_inactive = inactive_list + never_posted_list
+    
+    if not all_inactive:
+        await update.message.reply_text(
+            f"✅ No inactive users found!\n\n"
+            f"All tracked members have posted within {days} days."
+        )
+        return
+    
+    # Sort by most inactive first
+    all_inactive.sort(key=lambda x: x['days'], reverse=True)
+    
+    # Format message
+    message = f"⏰ Users inactive for {days}+ days:\n\n"
+    
+    for i, user in enumerate(all_inactive, 1):
+        if user['status'] == 'never_posted':
+            message += f"{i}. @{user['username']} - Never posted (joined {user['days']} days ago)\n"
+        else:
+            message += f"{i}. @{user['username']} - {user['days']} days inactive\n"
+    
+    message += f"\n📊 Total: {len(all_inactive)} inactive users"
+    message += f"\n  • {len(inactive_list)} users inactive"
+    message += f"\n  • {len(never_posted_list)} users never posted"
+    
+    await update.message.reply_text(message)
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Handle all messages to track user activity"""
+    """Handle all messages"""
+    # Handle member sync input
+    if context.user_data.get('syncing_members'):
+        await handle_sync_input(update, context)
+        return
+    
+    # Track message activity
     track_message(update)
 
 async def error_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -178,7 +300,13 @@ def main():
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("inactive", inactive_users))
+    application.add_handler(CommandHandler("sync_members", sync_members))
+    
+    # Message handlers - sync input takes priority
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    
+    # Track new members joining
+    application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, handle_new_member))
     
     # Error handler
     application.add_error_handler(error_handler)
