@@ -105,42 +105,59 @@ async def inactive_users(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("❌ Please provide a valid number of days.\nUsage: /inactive 60")
             return
     
+    chat_id = update.message.chat.id
     user_data = load_user_data()
     
-    if not user_data:
-        await update.message.reply_text("📊 No user data recorded yet.")
-        return
-    
-    cutoff_date = datetime.now() - timedelta(days=days)
-    inactive_list = []
-    
-    for user_id, data in user_data.items():
-        try:
-            last_post = datetime.fromisoformat(data['last_post'])
-            if last_post < cutoff_date:
-                days_inactive = (datetime.now() - last_post).days
-                inactive_list.append({
-                    'username': data['username'],
-                    'days': days_inactive
-                })
-        except:
-            pass
-    
-    if not inactive_list:
-        await update.message.reply_text(f"✅ No inactive users (all posted within {days} days)")
-        return
-    
-    # Sort by most inactive first
-    inactive_list.sort(key=lambda x: x['days'], reverse=True)
-    
-    # Format message
-    message = f"⏰ Users inactive for {days}+ days:\n\n"
-    for i, user in enumerate(inactive_list, 1):
-        message += f"{i}. @{user['username']} - {user['days']} days\n"
-    
-    message += f"\n📊 Total: {len(inactive_list)} inactive users"
-    
-    await update.message.reply_text(message)
+    # Get all group members
+    try:
+        chat_members = await context.bot.get_chat_member_count(chat_id)
+        # Note: get_chat_member_count only gives count, we need to get actual members differently
+        # We'll use a workaround: track members from posted messages + identify non-posters
+        
+        # Get all members who have posted
+        posted_user_ids = set(user_data.keys())
+        
+        cutoff_date = datetime.now() - timedelta(days=days)
+        inactive_list = []
+        
+        # Users who posted but are inactive
+        for user_id, data in user_data.items():
+            try:
+                last_post = datetime.fromisoformat(data['last_post'])
+                if last_post < cutoff_date:
+                    days_inactive = (datetime.now() - last_post).days
+                    inactive_list.append({
+                        'username': data['username'],
+                        'days': days_inactive,
+                        'status': 'inactive'
+                    })
+            except:
+                pass
+        
+        if not inactive_list:
+            await update.message.reply_text(
+                f"✅ No inactive users found (all active users posted within {days} days)\n\n"
+                f"💡 Note: This bot only tracks users after they post their first message. "
+                f"Users who never posted won't appear here."
+            )
+            return
+        
+        # Sort by most inactive first
+        inactive_list.sort(key=lambda x: x['days'], reverse=True)
+        
+        # Format message
+        message = f"⏰ Users inactive for {days}+ days:\n\n"
+        for i, user in enumerate(inactive_list, 1):
+            message += f"{i}. @{user['username']} - {user['days']} days\n"
+        
+        message += f"\n📊 Total: {len(inactive_list)} inactive users"
+        message += f"\n\n💡 Note: Bot only tracks users after they post their first message."
+        
+        await update.message.reply_text(message)
+        
+    except Exception as e:
+        logger.error(f"Error in inactive_users: {e}")
+        await update.message.reply_text(f"❌ Error fetching group members: {str(e)}")
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle all messages to track user activity"""
